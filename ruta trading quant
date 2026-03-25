@@ -1,0 +1,324 @@
+import { useState, useEffect, useCallback } from "react";
+
+// ─── DATA: RUTAS DE ESTUDIO ──────────────────────────────────────────────────
+const CUATRIMESTRES_QUANT = [
+  {
+    id: "q1", num: 1, label: "La Base", credits: 12, color: "#00ff88",
+    materias: [
+      { id: "MAT-101", name: "Matemática", cr: 4, tip: "Álgebra para fórmulas financieras" },
+      { id: "INF-101", name: "Informática", cr: 2, tip: "Hardware para algoritmos" },
+      { id: "ESP-101", name: "Lengua Española", cr: 3, tip: "Redactar informes" },
+      { id: "HIST-101", name: "Historia", cr: 3, tip: "Contexto económico" },
+    ],
+    meta: "Instala Python y usa yfinance por primera vez."
+  },
+  {
+    id: "q2", num: 2, label: "Prog + Cálculo", credits: 15, color: "#00ccff",
+    materias: [
+      { id: "MAT-102", name: "Cálculo Diferencial", cr: 4, tip: "Derivadas (Black-Scholes)" },
+      { id: "INF-102", name: "Fundamentos Prog.", cr: 4, tip: "Tu primera estrategia" },
+      { id: "ING-101", name: "Inglés I", cr: 3, tip: "Recursos en inglés" },
+    ],
+    meta: "Script Python para derivada numérica de precios."
+  }
+];
+
+const QA_PATH = [
+  {
+    id: "qa1", num: 1, label: "Fundamentos de Testing", credits: 10, color: "#ff44cc",
+    materias: [
+      { id: "QA-01", name: "Ciclo de Vida (STLC)", cr: 3, tip: "Entender cómo y cuándo probar" },
+      { id: "QA-02", name: "Diseño de Casos de Prueba", cr: 4, tip: "Redacción efectiva de tests" },
+      { id: "QA-03", name: "Gestión de Defectos (Jira)", cr: 3, tip: "Reportar bugs profesionalmente" },
+    ],
+    meta: "Escribir un plan de pruebas manual para una app web de ejemplo."
+  },
+  {
+    id: "qa2", num: 2, label: "Automatización", credits: 12, color: "#cc44ff",
+    materias: [
+      { id: "QA-04", name: "Selenium / Cypress", cr: 5, tip: "Automatizar flujos web" },
+      { id: "QA-05", name: "Postman & API Testing", cr: 4, tip: "Probar el backend" },
+      { id: "QA-06", name: "CI/CD Básico", cr: 3, tip: "Integrar pruebas en GitHub Actions" },
+    ],
+    meta: "Crear un suite automatizado para login y checkout de un e-commerce."
+  }
+];
+
+const DS_PATH = [
+  {
+    id: "ds1", num: 1, label: "Análisis de Datos", credits: 10, color: "#ffcc00",
+    materias: [
+      { id: "DS-01", name: "Python para Datos", cr: 4, tip: "Pandas y NumPy a fondo" },
+      { id: "DS-02", name: "Visualización", cr: 3, tip: "Matplotlib, Seaborn, Plotly" },
+      { id: "DS-03", name: "SQL para Análisis", cr: 3, tip: "Extracción de datos complejos" },
+    ],
+    meta: "Hacer un Análisis Exploratorio de Datos (EDA) de un dataset financiero."
+  },
+  {
+    id: "ds2", num: 2, label: "Machine Learning", credits: 12, color: "#ff8800",
+    materias: [
+      { id: "DS-04", name: "Scikit-Learn Basico", cr: 4, tip: "Regresión y Clasificación" },
+      { id: "DS-05", name: "Estadística Aplicada", cr: 4, tip: "Validación de modelos (p-values)" },
+      { id: "DS-06", name: "Proyectos End-to-End", cr: 4, tip: "Despliegue de modelos (Streamlit)" },
+    ],
+    meta: "Entrenar un modelo que prediga si una acción subirá o bajará mañana."
+  }
+];
+
+const HABITS = [
+  { id: "h1", name: "Levantarse 6:00 AM" },
+  { id: "h2", name: "1 hr de Código Puro" },
+  { id: "h3", name: "Revisar Mercados" },
+  { id: "h4", name: "Aprender algo de Inglés" }
+];
+
+// ─── STORAGE HELPERS ─────────────────────────────────────────────────────────
+async function loadState() {
+  try {
+    const r = await window.storage.get("quant-tracker-v2");
+    return r ? JSON.parse(r.value) : {};
+  } catch { return {}; }
+}
+async function saveState(state) {
+  try { await window.storage.set("quant-tracker-v2", JSON.stringify(state)); } catch {}
+}
+
+// ─── TINY COMPONENTS ─────────────────────────────────────────────────────────
+function Ring({ pct, size = 64, stroke = 5, color = "#00ff88" }) {
+  const r = (size - stroke * 2) / 2;
+  const circ = 2 * Math.PI * r;
+  const dash = (pct / 100) * circ;
+  return (
+    <svg width={size} height={size} style={{ transform: "rotate(-90deg)" }}>
+      <circle cx={size/2} cy={size/2} r={r} fill="none" stroke="#1a2535" strokeWidth={stroke} />
+      <circle cx={size/2} cy={size/2} r={r} fill="none" stroke={color} strokeWidth={stroke}
+        strokeDasharray={`${dash} ${circ}`} strokeLinecap="round"
+        style={{ transition: "stroke-dasharray 0.6s cubic-bezier(.4,0,.2,1)" }} />
+    </svg>
+  );
+}
+
+function Bar({ pct, color }) {
+  return (
+    <div style={{ height: 4, background: "#1a2535", borderRadius: 2, overflow: "hidden" }}>
+      <div style={{ height: "100%", width: `${pct}%`, background: color,
+        borderRadius: 2, transition: "width 0.5s ease" }} />
+    </div>
+  );
+}
+
+function NativeLineChart({ dataPoints, color }) {
+  if (!dataPoints || dataPoints.length === 0) return <div style={{ color: "#4a6a5a" }}>Sin datos suficientes...</div>;
+  const max = 100;
+  const w = 600; const h = 150;
+  const dx = w / Math.max(1, dataPoints.length - 1);
+  const pointsStr = dataPoints.map((dp, i) => `${i * dx},${h - (dp.val / max) * h}`).join(" ");
+  
+  return (
+    <svg width="100%" height={h} viewBox={`0 0 ${w} ${h}`} style={{ overflow: "visible", marginTop: 20 }}>
+      {/* Grid lines */}
+      {[0, 25, 50, 75, 100].map(line => (
+        <line key={line} x1="0" y1={h - (line/max)*h} x2={w} y2={h - (line/max)*h} stroke="#1a2535" strokeDasharray="4 4" />
+      ))}
+      <polyline fill="none" stroke={color} strokeWidth="3" points={pointsStr} 
+        style={{ filter: `drop-shadow(0 0 8px ${color}66)` }} />
+      {dataPoints.map((dp, i) => (
+        <circle key={i} cx={i * dx} cy={h - (dp.val / max) * h} r="4" fill="#060d18" stroke={color} strokeWidth="2" />
+      ))}
+    </svg>
+  );
+}
+
+// ─── MAIN APP ─────────────────────────────────────────────────────────────────
+export default function QuantTracker() {
+  const [checked, setChecked] = useState({});
+  const [habitsLog, setHabitsLog] = useState({}); // { "h1-2023-10-01": true }
+  const [history, setHistory] = useState([]); // [{ date: "2023-10-01", qPct: 10, qaPct: 5, dsPct: 0 }]
+  const [expanded, setExpanded] = useState({ q1: true, qa1: true, ds1: true });
+  const [activeTab, setActiveTab] = useState("quant");
+  const [ready, setReady] = useState(false);
+
+  // Generate last 7 days for habits
+  const today = new Date();
+  const last7Days = Array.from({length: 7}, (_, i) => {
+    const d = new Date(today);
+    d.setDate(d.getDate() - (6 - i));
+    return d.toISOString().split('T')[0];
+  });
+
+  useEffect(() => {
+    loadState().then(s => {
+      setChecked(s.checked || {});
+      setHabitsLog(s.habitsLog || {});
+      setHistory(s.history || []);
+      setReady(true);
+    });
+  }, []);
+
+  const saveAll = (newChecked, newHabits) => {
+    saveState({ checked: newChecked, habitsLog: newHabits, history });
+  };
+
+  const toggle = useCallback((id) => {
+    setChecked(prev => {
+      const next = { ...prev, [id]: !prev[id] };
+      saveAll(next, habitsLog);
+      return next;
+    });
+  }, [habitsLog, history]);
+
+  const toggleHabit = useCallback((habitId, dateStr) => {
+    setHabitsLog(prev => {
+      const key = `${habitId}-${dateStr}`;
+      const next = { ...prev, [key]: !prev[key] };
+      saveAll(checked, next);
+      return next;
+    });
+  }, [checked, history]);
+
+  // Snapshot Progress for History Chart
+  const takeSnapshot = () => {
+    const calcPct = (path) => {
+      const mats = path.flatMap(q => q.materias);
+      return Math.round((mats.filter(m => checked[m.id]).length / mats.length) * 100) || 0;
+    };
+    const snap = {
+      date: new Date().toISOString().split('T')[0],
+      qPct: calcPct(CUATRIMESTRES_QUANT),
+      qaPct: calcPct(QA_PATH),
+      dsPct: calcPct(DS_PATH)
+    };
+    const newHistory = [...history.filter(h => h.date !== snap.date), snap];
+    setHistory(newHistory);
+    saveState({ checked, habitsLog, history: newHistory });
+    alert("Progreso guardado en el historial 📈");
+  };
+
+  if (!ready) return <div style={{ color: "#00ff88", background: "#060d18", height: "100vh", padding: 50 }}>Cargando sistema...</div>;
+
+  const renderPath = (PATH_DATA) => (
+    <div>
+      {PATH_DATA.map(q => {
+        const done = q.materias.filter(m => checked[m.id]).length;
+        const pct = Math.round(done / q.materias.length * 100);
+        const isOpen = expanded[q.id];
+        return (
+          <div key={q.id} style={{ marginBottom: 12, border: `1px solid #0d2a1a`, borderRadius: 6, overflow: "hidden" }}>
+            <button onClick={() => setExpanded(e => ({ ...e, [q.id]: !e[q.id] }))}
+              style={{ width: "100%", padding: "14px 18px", display: "flex", alignItems: "center", gap: 14, cursor: "pointer", background: "#080f12", border: "none", color: "inherit", textAlign: "left" }}>
+              <div style={{ flex: 1 }}>
+                <div style={{ fontSize: 12, fontWeight: 700, color: "#d8e8d8" }}>Módulo {q.num} <span style={{color: q.color}}>— {q.label}</span></div>
+                <Bar pct={pct} color={q.color} />
+              </div>
+              <div style={{ fontSize: 11, color: q.color }}>{pct}%</div>
+            </button>
+            {isOpen && (
+              <div style={{ padding: "12px 18px", background: "#08120e" }}>
+                {q.materias.map(m => (
+                  <div key={m.id} onClick={() => toggle(m.id)}
+                    style={{ display: "flex", alignItems: "center", gap: 12, padding: "10px", cursor: "pointer", background: checked[m.id] ? q.color + "12" : "#0a1610", borderBottom: "1px solid #0d2018" }}>
+                    <div style={{ width: 16, height: 16, border: `1px solid ${q.color}`, background: checked[m.id] ? q.color : "transparent", color: "#000", fontSize: 10, display: "flex", alignItems: "center", justifyContent: "center" }}>
+                      {checked[m.id] && "✓"}
+                    </div>
+                    <div style={{ flex: 1, color: checked[m.id] ? "#8ab890" : "#c8d8c8", fontSize: 12 }}>{m.name} <span style={{fontSize:10, color:"#4a6a4a", display:"block"}}>{m.tip}</span></div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        );
+      })}
+    </div>
+  );
+
+  return (
+    <div style={{ background: "#060d18", minHeight: "100vh", color: "#c8d8e8", fontFamily: "monospace", paddingBottom: 80 }}>
+      {/* HEADER */}
+      <header style={{ borderBottom: "1px solid #0d2a1a", padding: "20px", background: "#060d18", position: "sticky", top: 0, zIndex: 100 }}>
+        <h1 style={{ margin: 0, fontSize: "20px", color: "#e8f4f0" }}>Centro de Mando <span style={{ color: "#00ff88" }}>Dev</span></h1>
+        
+        {/* TABS MENU */}
+        <div style={{ display: "flex", gap: 8, marginTop: 15, overflowX: "auto", paddingBottom: 5 }}>
+          {[
+            { id: "quant", label: "📈 Quant (ITSC)", color: "#00ff88" },
+            { id: "qa", label: "🐛 QA (Cincinatus)", color: "#ff44cc" },
+            { id: "ds", label: "📊 Data (Indotel)", color: "#ffcc00" },
+            { id: "habits", label: "🔥 Hábitos", color: "#00ccff" },
+            { id: "stats", label: "📉 Gráficas", color: "#ff4488" }
+          ].map(t => (
+            <button key={t.id} onClick={() => setActiveTab(t.id)}
+              style={{ padding: "8px 12px", fontSize: 11, cursor: "pointer", border: `1px solid ${t.color}44`,
+                background: activeTab === t.id ? t.color + "22" : "transparent",
+                color: t.color, borderRadius: 4, whiteSpace: "nowrap" }}>
+              {t.label}
+            </button>
+          ))}
+        </div>
+      </header>
+
+      <main style={{ maxWidth: 800, margin: "0 auto", padding: "20px" }}>
+        
+        {activeTab === "quant" && renderPath(CUATRIMESTRES_QUANT)}
+        {activeTab === "qa" && renderPath(QA_PATH)}
+        {activeTab === "ds" && renderPath(DS_PATH)}
+
+        {/* ══ TAB: HÁBITOS ══ */}
+        {activeTab === "habits" && (
+          <div style={{ background: "#0a1216", padding: 20, borderRadius: 8, border: "1px solid #1a2a3a" }}>
+            <h3 style={{ margin: "0 0 15px 0", color: "#00ccff" }}>Rastreador de Hábitos (Últimos 7 días)</h3>
+            <div style={{ display: "flex", gap: 5, marginBottom: 10 }}>
+              <div style={{ width: 140 }}></div>
+              {last7Days.map(d => <div key={d} style={{ flex: 1, textAlign: "center", fontSize: 9, color: "#4a6a5a" }}>{d.slice(5)}</div>)}
+            </div>
+            
+            {HABITS.map(h => (
+              <div key={h.id} style={{ display: "flex", gap: 5, marginBottom: 8, alignItems: "center" }}>
+                <div style={{ width: 140, fontSize: 11, color: "#c8d8e8" }}>{h.name}</div>
+                {last7Days.map(date => {
+                  const isDone = habitsLog[`${h.id}-${date}`];
+                  return (
+                    <div key={date} onClick={() => toggleHabit(h.id, date)}
+                      style={{ flex: 1, height: 25, background: isDone ? "#00ccff" : "#1a2535", borderRadius: 3, cursor: "pointer", transition: "background 0.2s" }}
+                    />
+                  );
+                })}
+              </div>
+            ))}
+          </div>
+        )}
+
+        {/* ══ TAB: GRÁFICAS ══ */}
+        {activeTab === "stats" && (
+          <div style={{ background: "#0a1216", padding: 20, borderRadius: 8, border: "1px solid #1a2a3a" }}>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 20 }}>
+              <h3 style={{ margin: 0, color: "#ff4488" }}>Historial de Progreso</h3>
+              <button onClick={takeSnapshot} style={{ padding: "6px 12px", background: "#ff448822", color: "#ff4488", border: "1px solid #ff4488", borderRadius: 4, cursor: "pointer", fontSize: 11 }}>
+                📸 Guardar Progreso Actual
+              </button>
+            </div>
+            
+            {history.length < 2 ? (
+              <p style={{ fontSize: 12, color: "#6a8a7a" }}>Guarda tu progreso al menos en 2 días diferentes para ver la gráfica.</p>
+            ) : (
+              <div style={{ display: "grid", gap: 30 }}>
+                <div>
+                  <div style={{ fontSize: 11, color: "#00ff88" }}>📈 Ruta Quant (ITSC)</div>
+                  <NativeLineChart dataPoints={history.map(h => ({ val: h.qPct }))} color="#00ff88" />
+                </div>
+                <div>
+                  <div style={{ fontSize: 11, color: "#ff44cc" }}>🐛 Ruta QA (Cincinatus)</div>
+                  <NativeLineChart dataPoints={history.map(h => ({ val: h.qaPct }))} color="#ff44cc" />
+                </div>
+                <div>
+                  <div style={{ fontSize: 11, color: "#ffcc00" }}>📊 Ruta Data Science (Indotel)</div>
+                  <NativeLineChart dataPoints={history.map(h => ({ val: h.dsPct }))} color="#ffcc00" />
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+
+      </main>
+    </div>
+  );
+}
